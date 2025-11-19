@@ -27,8 +27,23 @@ const uint8_t DIGITAL_PIN_S2_COLOR = 10;
 const uint8_t DIGITAL_PIN_S3_COLOR = 11;
 const uint8_t DIGITAL_PIN_OUT_COLOR = 12;
 
+// Botones (elige pines libres del Mega)
+const uint8_t BUTTON_BT_PIN = 22;   // Botón para habilitar/deshabilitar Bluetooth
+const uint8_t BUTTON_READ_PIN = 23; // Botón para habilitar/deshabilitar lectura de sensores
+
 // Constantes
 const int WAIT_TIME = 5000;
+const unsigned long DEBOUNCE_DELAY = 50; // ms para debounce
+
+// Variables botón Bluetooth
+bool bluetoothEnabled = false;
+int lastButtonBtState = HIGH; // por INPUT_PULLUP: HIGH = no presionado
+unsigned long lastButtonBtDebounceTime = 0;
+
+// Variables botón Lecturas
+bool sensorsEnabled = false;
+int lastButtonReadState = HIGH; // por INPUT_PULLUP
+unsigned long lastButtonReadDebounceTime = 0;
 
 // Variables
 unsigned long lastTime = 0;
@@ -81,6 +96,7 @@ void preReading()
 
         comm.send("command=connectInit,apiKey=" + String(apiKey) + ",ssid=" + wifiSSID + ",password=" + wifiPassword);
         lastTime = millis();
+        // Nota: la transición a READING ocurre cuando el servidor responde socketConnected
         // StateManager::setState(READING);
     }
 
@@ -97,7 +113,85 @@ void setup()
     sensorTemperature.begin();
     comm.begin(9600);
 
+    // Configuración botones
+    pinMode(BUTTON_BT_PIN, INPUT_PULLUP);
+    pinMode(BUTTON_READ_PIN, INPUT_PULLUP);
+
     Serial.println("Getting started");
+}
+
+// Manejo de pulsaciones: funciones específicas
+void handleBluetoothButtonPress()
+{
+    // Toggle estado bluetooth
+    bluetoothEnabled = !bluetoothEnabled;
+    if (bluetoothEnabled)
+    {
+        Serial.println("Bluetooth button pressed -> enabling Bluetooth");
+        comm.send("command=connectBluetooth");
+    }
+    else
+    {
+        Serial.println("Bluetooth button pressed -> disabling Bluetooth");
+        comm.send("command=disconnectBluetooth");
+        comm.send("command=bluetoothState,off");
+    }
+}
+
+void handleReadingButtonPress()
+{
+    // Toggle lectura sensores
+    sensorsEnabled = !sensorsEnabled;
+    if (sensorsEnabled)
+    {
+        Serial.println("Reading button pressed -> enabling sensor readings");
+        // Inicia el flujo de lectura (ejecuta validaciones y manda connectInit)
+        preReading();
+    }
+    else
+    {
+        Serial.println("Reading button pressed -> disabling sensor readings");
+        // Forzar retorno a modo CONFIGURE y notificar
+        StateManager::setState(CONFIGURE);
+        readings = 1;
+        comm.send("command=seenFinished");
+    }
+}
+
+// Lógica de lectura y debounce de botones (llamar desde loop)
+void checkButtons()
+{
+    // ---- Bluetooth button ----
+    int rawBt = digitalRead(BUTTON_BT_PIN); // HIGH cuando NO presionado (pullup)
+    if (rawBt != lastButtonBtState)
+    {
+        lastButtonBtDebounceTime = millis();
+    }
+    if ((millis() - lastButtonBtDebounceTime) > DEBOUNCE_DELAY)
+    {
+        // estado estable
+        if (rawBt == LOW && lastButtonBtState == HIGH)
+        {
+            // flanco descendente => pulsado
+            handleBluetoothButtonPress();
+        }
+    }
+    lastButtonBtState = rawBt;
+
+    // ---- Reading button ----
+    int rawRead = digitalRead(BUTTON_READ_PIN);
+    if (rawRead != lastButtonReadState)
+    {
+        lastButtonReadDebounceTime = millis();
+    }
+    if ((millis() - lastButtonReadDebounceTime) > DEBOUNCE_DELAY)
+    {
+        if (rawRead == LOW && lastButtonReadState == HIGH)
+        {
+            handleReadingButtonPress();
+        }
+    }
+    lastButtonReadState = rawRead;
 }
 
 void configure(Command *response, int count)
@@ -303,6 +397,9 @@ void handleResponse(Command *response, int count)
 
 void loop()
 {
+    // Comprobar botones en cada loop (no bloqueante)
+    checkButtons();
+
     Command response[MAX_PAIRS];
     int count = comm.receive(response);
 
