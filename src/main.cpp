@@ -37,13 +37,15 @@ const unsigned long DEBOUNCE_DELAY = 50; // ms para debounce
 
 // Variables botón Bluetooth
 bool bluetoothEnabled = false;
-int lastButtonBtState = HIGH; // por INPUT_PULLUP: HIGH = no presionado
-unsigned long lastButtonBtDebounceTime = 0;
+int btState = HIGH;       // Estado estable actual
+int lastBtReading = HIGH; // Última lectura física (raw)
+unsigned long lastBtDebounceTime = 0;
 
 // Variables botón Lecturas
 bool sensorsEnabled = false;
-int lastButtonReadState = HIGH; // por INPUT_PULLUP
-unsigned long lastButtonReadDebounceTime = 0;
+int readState = HIGH;       // Estado estable actual
+int lastReadReading = HIGH; // Última lectura física (raw)
+unsigned long lastReadDebounceTime = 0;
 
 // Variables
 unsigned long lastTime = 0;
@@ -162,36 +164,53 @@ void handleReadingButtonPress()
 void checkButtons()
 {
     // ---- Bluetooth button ----
-    int rawBt = digitalRead(BUTTON_BT_PIN); // HIGH cuando NO presionado (pullup)
-    if (rawBt != lastButtonBtState)
-    {
-        lastButtonBtDebounceTime = millis();
-    }
-    if ((millis() - lastButtonBtDebounceTime) > DEBOUNCE_DELAY)
-    {
-        // estado estable
-        if (rawBt == LOW && lastButtonBtState == HIGH)
-        {
-            // flanco descendente => pulsado
-            handleBluetoothButtonPress();
-        }
-    }
-    lastButtonBtState = rawBt;
+    int readingBt = digitalRead(BUTTON_BT_PIN);
 
-    // ---- Reading button ----
-    int rawRead = digitalRead(BUTTON_READ_PIN);
-    if (rawRead != lastButtonReadState)
+    // Si la lectura física cambió (ruido o pulsación), reseteamos el timer
+    if (readingBt != lastBtReading)
     {
-        lastButtonReadDebounceTime = millis();
+        lastBtDebounceTime = millis();
     }
-    if ((millis() - lastButtonReadDebounceTime) > DEBOUNCE_DELAY)
+
+    // Si ha pasado el tiempo suficiente para considerar la lectura estable
+    if ((millis() - lastBtDebounceTime) > DEBOUNCE_DELAY)
     {
-        if (rawRead == LOW && lastButtonReadState == HIGH)
+        // Si el estado estable ha cambiado respecto a lo que teníamos guardado
+        if (readingBt != btState)
         {
-            handleReadingButtonPress();
+            btState = readingBt; // Actualizamos el estado estable
+
+            // Si el nuevo estado estable es LOW, significa que se pulsó
+            if (btState == LOW)
+            {
+                handleBluetoothButtonPress();
+            }
         }
     }
-    lastButtonReadState = rawRead;
+    // Guardamos la lectura física para la siguiente iteración
+    lastBtReading = readingBt;
+
+    // ---- Reading button (Misma lógica) ----
+    int readingRead = digitalRead(BUTTON_READ_PIN);
+
+    if (readingRead != lastReadReading)
+    {
+        lastReadDebounceTime = millis();
+    }
+
+    if ((millis() - lastReadDebounceTime) > DEBOUNCE_DELAY)
+    {
+        if (readingRead != readState)
+        {
+            readState = readingRead;
+
+            if (readState == LOW)
+            {
+                handleReadingButtonPress();
+            }
+        }
+    }
+    lastReadReading = readingRead;
 }
 
 void configure(Command *response, int count)
@@ -378,8 +397,18 @@ void handleResponse(Command *response, int count)
             }
             else if (value == "socketConnected")
             {
-                Serial.println("Connected to socket");
-                StateManager::setState(READING);
+                // Solo cambiamos a READING si el usuario no ha cancelado la operación
+                if (sensorsEnabled)
+                {
+                    Serial.println("Connected to socket");
+                    StateManager::setState(READING);
+                }
+                else
+                {
+                    Serial.println("Socket connected but ignored (sensors disabled by user)");
+                    comm.send("command=seenFinished"); // Si existe este comando
+                    StateManager::setState(CONFIGURE);
+                }
             }
             else if (value == "socketDisconnected")
             {
