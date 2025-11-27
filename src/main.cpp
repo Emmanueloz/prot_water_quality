@@ -41,9 +41,15 @@ const unsigned long DEBOUNCE_DELAY = 50;
 
 // Variables botón Bluetooth
 bool bluetoothEnabled = false;
+bool bluetoothConnecting = false;
 int btState = HIGH;
 int lastBtReading = HIGH;
 unsigned long lastBtDebounceTime = 0;
+
+// Variables parpadeo LED
+unsigned long lastBlinkTime = 0;
+const unsigned long BLINK_INTERVAL = 500;
+bool blinkState = LOW;
 
 // Variables botón Lecturas
 bool sensorsEnabled = false;
@@ -70,9 +76,21 @@ void updateLedForReading()
 {
     digitalWrite(LED_READ_PIN, sensorsEnabled ? HIGH : LOW);
 }
-void updateLedForBluetooth()
+void manageBluetoothLed()
 {
-    digitalWrite(LED_BT_PIN, bluetoothEnabled ? HIGH : LOW);
+    if (bluetoothConnecting)
+    {
+        if (millis() - lastBlinkTime >= BLINK_INTERVAL)
+        {
+            lastBlinkTime = millis();
+            blinkState = !blinkState;
+            digitalWrite(LED_BT_PIN, blinkState ? HIGH : LOW);
+        }
+    }
+    else
+    {
+        digitalWrite(LED_BT_PIN, bluetoothEnabled ? HIGH : LOW);
+    }
 }
 
 void preReading()
@@ -165,17 +183,22 @@ void setup()
 
 void handleBluetoothButtonPress()
 {
-    bluetoothEnabled = !bluetoothEnabled;
-    if (bluetoothEnabled)
+    // Si ya está habilitado o conectando, lo deshabilitamos
+    if (bluetoothEnabled || bluetoothConnecting)
     {
-        Serial.println("Bluetooth button pressed -> enabling Bluetooth");
-        comm.send("command=connectBluetooth");
+        Serial.println("Bluetooth button pressed -> disabling Bluetooth");
+        bluetoothConnecting = false;
+        bluetoothEnabled = false;
+        comm.send("command=disconnectBluetooth");
+        comm.send("command=bluetoothState,off");
     }
     else
     {
-        Serial.println("Bluetooth button pressed -> disabling Bluetooth");
-        comm.send("command=disconnectBluetooth");
-        comm.send("command=bluetoothState,off");
+        // Si está deshabilitado, iniciamos conexión
+        Serial.println("Bluetooth button pressed -> enabling Bluetooth (connecting)");
+        bluetoothConnecting = true;
+        bluetoothEnabled = false; // Aún no está habilitado oficialmente
+        comm.send("command=connectBluetooth");
     }
 }
 
@@ -428,14 +451,14 @@ void handleResponse(Command *response, int count)
             else if (value == "bluetoothOn")
             {
                 Serial.println("Bluetooth enabled");
+                bluetoothConnecting = false;
                 bluetoothEnabled = true;
-                updateLedForBluetooth();
             }
             else if (value == "bluetoothOff")
             {
                 Serial.println("Bluetooth disabled");
+                bluetoothConnecting = false;
                 bluetoothEnabled = false;
-                updateLedForBluetooth();
             }
             else if (value == "connectWifiError")
             {
@@ -465,6 +488,7 @@ void handleResponse(Command *response, int count)
 
 void loop()
 {
+    manageBluetoothLed();
     checkButtons();
 
     Command response[MAX_PAIRS];
