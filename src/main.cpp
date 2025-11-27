@@ -66,10 +66,13 @@ TurbidityReadingSensor sensorTurbidity(ANALOG_PIN_TURBIDITY);
 SerialComm comm(Serial2);
 
 // Función auxiliar para actualizar LEDs
-void updateLeds()
+void updateLedForReading()
+{
+    digitalWrite(LED_READ_PIN, sensorsEnabled ? HIGH : LOW);
+}
+void updateLedForBluetooth()
 {
     digitalWrite(LED_BT_PIN, bluetoothEnabled ? HIGH : LOW);
-    digitalWrite(LED_READ_PIN, sensorsEnabled ? HIGH : LOW);
 }
 
 void preReading()
@@ -83,7 +86,7 @@ void preReading()
         StateManager::setState(CONFIGURE);
         // Si falla la validación, apagamos el modo lectura y el LED
         sensorsEnabled = false;
-        updateLeds();
+        updateLedForReading();
     }
     else if (!ConfigStoredROM::isValidFloat(config.calibrationVol4) || !ConfigStoredROM::isValidFloat(config.calibrationVol6))
     {
@@ -91,7 +94,7 @@ void preReading()
         comm.send("command=failed,reason=noCalibration");
         StateManager::setState(CONFIGURE);
         sensorsEnabled = false;
-        updateLeds();
+        updateLedForReading();
     }
     else if (
         !ConfigStoredROM::isValidString(config.wifiSSID, sizeof(config.wifiSSID)) ||
@@ -101,7 +104,7 @@ void preReading()
         comm.send("command=failed,reason=noWiFi");
         StateManager::setState(CONFIGURE);
         sensorsEnabled = false;
-        updateLeds();
+        updateLedForReading();
     }
     else
     {
@@ -163,8 +166,6 @@ void setup()
 void handleBluetoothButtonPress()
 {
     bluetoothEnabled = !bluetoothEnabled;
-    updateLeds(); // Actualizar LED
-
     if (bluetoothEnabled)
     {
         Serial.println("Bluetooth button pressed -> enabling Bluetooth");
@@ -181,7 +182,7 @@ void handleBluetoothButtonPress()
 void handleReadingButtonPress()
 {
     sensorsEnabled = !sensorsEnabled;
-    updateLeds(); // Actualizar LED
+    updateLedForReading();
 
     if (sensorsEnabled)
     {
@@ -282,7 +283,7 @@ void configure(Command *response, int count)
         {
             Serial.println("Reading started");
             sensorsEnabled = true; // Sincronizar estado
-            updateLeds();          // Encender LED
+            updateLedForReading(); // Encender LED
             preReading();
         }
         // ... (resto de comandos de calibración igual) ...
@@ -345,7 +346,7 @@ void reading(Command *response, int count)
             // ACTUALIZACIÓN IMPORTANTE:
             // Si el servidor termina la lectura, apagamos el flag y el LED
             sensorsEnabled = false;
-            updateLeds();
+            updateLedForReading();
             return;
         }
     }
@@ -396,7 +397,7 @@ void handleResponse(Command *response, int count)
                 Serial.println("Reading error");
                 StateManager::setState(CONFIGURE);
                 sensorsEnabled = false; // Error fatal, apagar flag
-                updateLeds();           // Apagar LED
+                updateLedForReading();  // Apagar LED
             }
             else if (value == "connecting")
             {
@@ -424,20 +425,39 @@ void handleResponse(Command *response, int count)
                     StateManager::setState(CONFIGURE);
                 }
             }
+            else if (value == "bluetoothOn")
+            {
+                Serial.println("Bluetooth enabled");
+                bluetoothEnabled = true;
+                updateLedForBluetooth();
+            }
+            else if (value == "bluetoothOff")
+            {
+                Serial.println("Bluetooth disabled");
+                bluetoothEnabled = false;
+                updateLedForBluetooth();
+            }
+            else if (value == "connectWifiError")
+            {
+                Serial.println("WiFi connection error");
+                StateManager::setState(CONFIGURE);
+                sensorsEnabled = false;
+                updateLedForReading();
+            }
             else if (value == "socketDisconnected")
             {
                 Serial.println("Disconnected from socket");
                 StateManager::setState(CONFIGURE);
                 // Si se desconecta el socket, asumimos que se para la lectura
                 sensorsEnabled = false;
-                updateLeds();
+                updateLedForReading();
             }
             else if (value == "connectError")
             {
                 Serial.println("Connection error");
                 StateManager::setState(CONFIGURE);
                 sensorsEnabled = false;
-                updateLeds();
+                updateLedForReading();
             }
         }
     }
