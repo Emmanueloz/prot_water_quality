@@ -190,7 +190,6 @@ void handleBluetoothButtonPress()
         bluetoothConnecting = false;
         bluetoothEnabled = false;
         comm.send("command=disconnectBluetooth");
-        comm.send("command=bluetoothState,off");
     }
     else
     {
